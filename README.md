@@ -126,11 +126,13 @@ one is the outermost, and `nil` entries are ignored. Inside the mount,
              :collect (hsx (li item)))))))
 ```
 
-(`find-items`, and later `add-like`, `save-title`, and `remove-item`, stand in
+(`find-items`, and later `add-like`, `save-title`, `remove-item`, and `ban`, stand in
 for your own code.)
 
 `defaction` takes a name, an HTTP method (`:get`, `:post`, `:put`, `:patch`, or
-`:delete`), a variable for ningle's params, and a body. Requests with any other
+`:delete`), a variable for ningle's params, and a body. The method can also be
+written as `(METHOD KEY)` to put the action in a separate actions app (see
+[Separate actions apps](#separate-actions-apps)). Requests with any other
 method get `404`. The body works like a
 ningle route handler. `params` is ningle's alist of query and form parameters.
 It also contains `(:action_id . "<slug>")` from the dispatch route. Whatever the
@@ -208,6 +210,41 @@ send response headers such as htmx's `HX-Trigger`, set them on ningle's
   "")
 ```
 
+### Separate actions apps
+
+To run some actions behind middlewares that the others don't need, such as an
+admin check, give them a key. Write the method as `(METHOD KEY)`, where `KEY` is
+a keyword:
+
+```lisp
+(defaction ban-user (:post :admin) (params)
+  (ban (param params "id"))
+  "")
+
+(ban-user :id 7)  ;=> "/admin-actions/ban-user-5ebac2?id=7"
+```
+
+Each key has its own actions app, served under `/KEY-actions`. Mount it by
+passing the key as the first argument to `actions-middleware`. The middlewares
+that follow wrap that app only:
+
+```lisp
+(defvar *web*
+  (lack:builder
+   (actions-middleware :admin *session* *require-admin*)
+   (actions-middleware *session*)
+   *session*
+   *app*))
+```
+
+Here `*require-admin*` runs for `ban-user` and never for `like`, and `like`
+stays under `/actions`. An action with a key is reachable only under its own
+prefix, so a request for `/actions/ban-user-5ebac2` gets `404`.
+
+A key is a keyword made of letters, digits, and hyphens, and it becomes part of
+the URL in lowercase. Moving an action to another key, or back to no key,
+removes it from the app it was in.
+
 ## How it works
 
 ```
@@ -216,7 +253,7 @@ browser ── POST /actions/like-5713aa?id=42 ──▶ (actions-middleware)
                                    no ◀──────────┤
                                    │             │ yes: strip prefix
                                    ▼             ▼
-                              your app      *actions-app*
+                              your app      default actions app
                                              route /:action_id
                                                │ look up "like-5713aa"
                                                │ check method is POST
@@ -224,14 +261,18 @@ browser ── POST /actions/like-5713aa?id=42 ──▶ (actions-middleware)
                                              like's body → HTML fragment
 ```
 
-- **One registry, one route.** `*actions-app*` is a single `ningle:app`
-  created at load time. It has exactly one route, `/:action_id`, which accepts
+- **One app per key, one route each.** There is one actions app, a
+  `ningle:app`, for each key, plus a default one for actions without a key. An
+  app is created the first time its key is used, by `defaction` or
+  `actions-middleware`. Each has exactly one route, `/:action_id`, which accepts
   every standard method. Evaluating `defaction` stores the body as a closure in
-  the registry and doesn't add any routes.
-- **Mounting.** `(actions-middleware)` is Lack's mount middleware, fixed to the
-  `/actions` prefix. Requests under that prefix go to `*actions-app*`, and
+  its app's registry and doesn't add any routes.
+- **Mounting.** `(actions-middleware)` is Lack's mount middleware for the
+  default app at `/actions`, and `(actions-middleware KEY)` mounts the app for
+  `KEY` at `/KEY-actions`. Requests under that prefix go to the app, and
   everything else passes through to the next app in the chain. Middlewares
-  passed to it wrap `*actions-app*` inside the mount.
+  passed to it wrap the app inside the mount. Prefixes never nest, so the order
+  of several `actions-middleware` calls in the chain doesn't matter.
 - **Dispatch.** The route looks up the slug in the registry. If the slug is
   registered and the request method matches, the action's closure is called
   with ningle's params. Otherwise the response is `404` with an empty body.
@@ -244,7 +285,7 @@ browser ── POST /actions/like-5713aa?id=42 ──▶ (actions-middleware)
   get different ids. If a slug is already taken by a different action, which is
   extremely unlikely, a salted hash is tried instead.
 - **The function.** `defaction` also runs `(defun NAME (&rest query) ...)`,
-  which returns `/actions/<slug>`, adding `query` as a query string when you
+  which returns `/actions/<slug>` (or `/KEY-actions/<slug>`), adding `query` as a query string when you
   pass one. The function only builds the URL. It never calls the action.
 - **Redefinition.** Re-evaluating a `defaction` replaces the closure but reuses
   the slug, so interactive REPL work never changes a URL.
@@ -296,10 +337,20 @@ view calls `(like)` at load time, for example in a top-level form that renders
 HTML, the file that defines `like` must be loaded first. Calls made inside
 request handlers don't have this issue.
 
-### Fixed `/actions` prefix
+### Fixed prefixes
 
-The prefix can't be configured. Your own routes under `/actions/` are
+The prefixes can't be configured: `/actions` for actions without a key and
+`/KEY-actions` for the rest. Your own routes under a mounted prefix are
 unreachable because the middleware handles that path first.
+
+### Unmounted apps
+
+An action whose app isn't mounted returns `404`, for example when you misspell
+a key in `defaction` or forget its `actions-middleware`. The first time an
+action function builds a URL for an app that hasn't been mounted, it signals a
+warning that names the missing `actions-middleware` call. A view that calls an
+action function at load time, before your Lack builder runs, gets this warning
+too.
 
 ### Unknown actions return an empty `404`
 
@@ -312,10 +363,9 @@ deploy, clears the target element. Configure this on the client side.
 
 | Symbol | Kind | Description |
 |--------|------|-------------|
-| `defaction` | macro | `(defaction NAME METHOD (PARAMS) &body BODY)` registers an action on `*actions-app*` and defines the function `NAME`, which returns the action's URL. Keyword arguments to `NAME` become query parameters. |
-| `actions-middleware` | function | `(actions-middleware &rest MIDDLEWARES)` returns a Lack middleware that mounts `*actions-app*` at `/actions`, wrapped in `MIDDLEWARES`. |
-| `*actions-app*` | variable | The single actions app that `defaction` registers into. |
-| `actions-app` | class | The class of `*actions-app*`, a subclass of `ningle:app`. |
+| `defaction` | macro | `(defaction NAME METHOD-SPEC (PARAMS) &body BODY)` registers an action and defines the function `NAME`, which returns the action's URL. `METHOD-SPEC` is a method keyword, or `(METHOD KEY)` to use the actions app for `KEY`. Keyword arguments to `NAME` become query parameters. |
+| `actions-middleware` | function | `(actions-middleware [KEY] &rest MIDDLEWARES)` returns a Lack middleware that mounts the default actions app at `/actions`, or the app for `KEY` at `/KEY-actions`, wrapped in `MIDDLEWARES`. |
+| `actions-app` | class | The class of the actions apps, a subclass of `ningle:app`. |
 
 A production site using this library:
 [skyizwhite/website](https://github.com/skyizwhite/website).
