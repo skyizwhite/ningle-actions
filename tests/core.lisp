@@ -328,6 +328,23 @@
     (ok (signals (macroexpand-1 '(defaction act (:post "admin") (params) "x"))))
     (ok (signals (macroexpand-1 '(defaction act (:post :|a/b|) (params) "x"))))))
 
+(deftest defaction-rejects-invalid-method
+  (testing "a method outside :get :post :put :patch :delete is rejected at macroexpansion time"
+    (ok (signals (macroexpand-1 '(defaction act :head (params) "x"))))
+    (ok (signals (macroexpand-1 '(defaction act ':post (params) "x")))))
+  (testing "a (KEY METHOD) spec in the wrong order is rejected"
+    (ok (signals (macroexpand-1 '(defaction act (:admin :post) (params) "x"))))))
+
+(deftest keys-differing-only-in-case-share-an-app
+  (with-actions-apps ()
+    (testing "keys are normalized so each prefix has exactly one app"
+      (ok (eq (ensure-actions-app :admin) (ensure-actions-app :|admin|)))
+      (ok (eq (ensure-actions-app :admin) (ensure-actions-app :|Admin|))))
+    (testing "defaction with a differently cased key registers into the same app"
+      (defaction act-case (:post :|Admin|) (params) (declare (ignore params)) "ok")
+      (let ((id (subseq (act-case) (length "/admin-actions/"))))
+        (ok (find-action (ensure-actions-app :admin) id))))))
+
 (deftest defaction-moving-to-another-key-unregisters
   (testing "redefining an action under another key removes it from the old app"
     (with-actions-apps ()

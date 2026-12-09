@@ -64,7 +64,7 @@ for a keyword KEY under /KEY-actions."))
                           (string-downcase (symbol-name key)))))
     (error "Invalid actions key ~S: use a keyword made of letters, digits, and hyphens."
            key))
-  key)
+  (and key (intern (string-upcase (symbol-name key)) :keyword)))
 
 (defun actions-app-prefix (app)
   (let ((key (app-key app)))
@@ -163,9 +163,9 @@ for a keyword KEY under /KEY-actions."))
     app))
 
 (defun ensure-actions-app (key)
-  (check-actions-key key)
-  (or (gethash key *actions-apps*)
-      (setf (gethash key *actions-apps*) (make-actions-app key))))
+  (let ((key (check-actions-key key)))
+    (or (gethash key *actions-apps*)
+        (setf (gethash key *actions-apps*) (make-actions-app key)))))
 
 (defun actions-middleware (&rest args)
   "Return a Lack middleware that mounts an actions app, wrapped in the
@@ -191,10 +191,14 @@ that actions app, never for the rest of the host app:
                        :initial-value (to-app actions-app)
                        :from-end t)))))
 
+(defparameter +action-methods+ '(:get :post :put :patch :delete))
+
 (defun parse-method-spec (spec)
   (destructuring-bind (method &optional key) (if (listp spec) spec (list spec))
-    (check-actions-key key)
-    (values method key)))
+    (unless (member method +action-methods+)
+      (error "Invalid action method spec ~S: use one of ~{~S~^ ~}, or (METHOD KEY)."
+             spec +action-methods+))
+    (values method (check-actions-key key))))
 
 (defmacro defaction (name method-spec (params) &body body)
   "Register an action and define a function NAME that returns its endpoint URL.
