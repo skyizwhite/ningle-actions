@@ -72,7 +72,7 @@ for a keyword KEY under /KEY-actions."))
         (format nil "/~(~A~)-actions" (symbol-name key))
         "/actions")))
 
-(define-condition unmounted-actions-app (warning)
+(define-condition unmounted-actions-app (style-warning)
   ((app :initarg :app :reader unmounted-actions-app-app))
   (:report (lambda (condition stream)
              (let ((key (app-key (unmounted-actions-app-app condition))))
