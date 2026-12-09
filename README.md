@@ -78,17 +78,24 @@ Add `(actions-middleware)` to your Lack chain. It serves every action under
 ;; (clack:clackup *web*)
 ```
 
-To run middlewares around the actions only, such as CSRF protection,
-authentication, or a session store with its own settings, pass them to
-`actions-middleware`. They sit inside the mount, so your pages never pass
-through them:
+To run middlewares around the actions only, such as authentication, pass them
+to `actions-middleware`. They sit inside the mount, so your pages never pass
+through them. In this example, the actions and the pages share one session,
+and each has its own authentication:
 
 ```lisp
 (defvar *web*
   (lack:builder
-   (actions-middleware *actions-csrf* *actions-session*)
+   (actions-middleware *session* *actions-auth*)
+   *session*
+   *pages-auth*
    *app*))
 ```
+
+`*session*` is a single session middleware, used once inside the mount and once
+in front of `*app*`. Both see the same store and cookie, so a user who logs in
+on a page is logged in for the actions too. Put the session before any
+middleware that reads it.
 
 Each middleware is a function that takes an app and returns an app. The first
 one is the outermost, and `nil` entries are ignored. Inside the mount,
