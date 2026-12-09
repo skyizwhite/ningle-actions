@@ -10,7 +10,7 @@ instead of writing a URL, so you never have to design, name, or keep in sync
 the URLs that your buttons and forms request fragments from.
 
 ```lisp
-(na:defaction like :post (params)
+(defaction like :post (params)
   (render-to-string (hsx (span "♥ " (add-like params)))))
 
 (like)  ;=> "/actions/like-5713aa"
@@ -60,24 +60,43 @@ HTTP requests to a URL works the same way.
 
 ### 1. Mount the actions app
 
-Add `na:*actions-middleware*` to your Lack chain. It serves every action under
+Add `(actions-middleware)` to your Lack chain. It serves every action under
 `/actions` and passes all other requests to your app.
 
 ```lisp
 (defpackage #:my-app
-  (:use #:cl #:hsx)
-  (:local-nicknames (#:na #:ningle-actions)))
+  (:use #:cl #:hsx #:ningle-actions))
 (in-package #:my-app)
 
 (defvar *app* (make-instance 'ningle:app))
 
 (defvar *web*
   (lack:builder
-   na:*actions-middleware*
+   (actions-middleware)
    *app*))
 
 ;; (clack:clackup *web*)
 ```
+
+To run middlewares around the actions only, pass them to `actions-middleware`.
+They sit inside the mount, so your pages never pass through them. In this
+example, the actions and the pages share one session:
+
+```lisp
+(defvar *web*
+  (lack:builder
+   (actions-middleware *session*)
+   *session*
+   *app*))
+```
+
+`*session*` is a single session middleware, used once inside the mount and once
+in front of `*app*`. Both see the same store and cookie, so a user who logs in
+on a page is logged in for the actions too.
+
+Each middleware is a function that takes an app and returns an app. The first
+one is the outermost, and `nil` entries are ignored. Inside the mount,
+`:path-info` has the `/actions` prefix stripped.
 
 ### 2. Define actions
 
@@ -93,13 +112,13 @@ Add `na:*actions-middleware*` to your Lack chain. It serves every action under
       "♥ " (gethash id *likes* 0))))
 
 ;; POST /actions/like-5713aa?id=...
-(na:defaction like :post (params)
+(defaction like :post (params)
   (let ((id (param params "id")))
     (incf (gethash id *likes* 0))
     (render-to-string (hsx (~like-button :id id)))))
 
 ;; GET /actions/search-items-bf2b6c?q=...
-(na:defaction search-items :get (params)
+(defaction search-items :get (params)
   (render-to-string
    (hsx
      (<>
@@ -122,7 +141,7 @@ The body is wrapped in `(block NAME ...)`, so you can exit early with
 `return-from`:
 
 ```lisp
-(na:defaction rename :post (params)
+(defaction rename :post (params)
   (let ((title (param params "title")))
     (when (zerop (length title))
       (setf (lack/response:response-status ningle:*response*) 422)
@@ -182,7 +201,7 @@ send response headers such as htmx's `HX-Trigger`, set them on ningle's
 `*response*` directly:
 
 ```lisp
-(na:defaction delete-item :delete (params)
+(defaction delete-item :delete (params)
   (remove-item (param params "id"))
   (setf (getf (lack/response:response-headers ningle:*response*) :hx-trigger)
         "item-deleted")
@@ -192,7 +211,7 @@ send response headers such as htmx's `HX-Trigger`, set them on ningle's
 ## How it works
 
 ```
-browser ── POST /actions/like-5713aa?id=42 ──▶ *actions-middleware*
+browser ── POST /actions/like-5713aa?id=42 ──▶ (actions-middleware)
                                                  │ path starts with /actions?
                                    no ◀──────────┤
                                    │             │ yes: strip prefix
@@ -205,13 +224,14 @@ browser ── POST /actions/like-5713aa?id=42 ──▶ *actions-middleware*
                                              like's body → HTML fragment
 ```
 
-- **One registry, one route.** `na:*actions-app*` is a single `ningle:app`
+- **One registry, one route.** `*actions-app*` is a single `ningle:app`
   created at load time. It has exactly one route, `/:action_id`, which accepts
   every standard method. Evaluating `defaction` stores the body as a closure in
   the registry and doesn't add any routes.
-- **Mounting.** `*actions-middleware*` is Lack's mount middleware, fixed to the
+- **Mounting.** `(actions-middleware)` is Lack's mount middleware, fixed to the
   `/actions` prefix. Requests under that prefix go to `*actions-app*`, and
-  everything else passes through to the next app in the chain.
+  everything else passes through to the next app in the chain. Middlewares
+  passed to it wrap `*actions-app*` inside the mount.
 - **Dispatch.** The route looks up the slug in the registry. If the slug is
   registered and the request method matches, the action's closure is called
   with ningle's params. Otherwise the response is `404` with an empty body.
@@ -240,8 +260,8 @@ you send to every visitor. The library doesn't do any of the following for
 you:
 
 - **CSRF protection.** Check a CSRF token or validate the `Origin` header,
-  either in each action or in a middleware placed in front of
-  `*actions-middleware*`.
+  either in each action or in a middleware passed to `actions-middleware`,
+  which runs for the actions only.
 - **Authentication and authorization.** Check the session and user inside the
   action before doing privileged work. `ningle:*request*` and
   `ningle:*session*` are available. A URL that is hard to guess doesn't count as
@@ -293,7 +313,7 @@ deploy, clears the target element. Configure this on the client side.
 | Symbol | Kind | Description |
 |--------|------|-------------|
 | `defaction` | macro | `(defaction NAME METHOD (PARAMS) &body BODY)` registers an action on `*actions-app*` and defines the function `NAME`, which returns the action's URL. Keyword arguments to `NAME` become query parameters. |
-| `*actions-middleware*` | variable | A Lack middleware that mounts `*actions-app*` at `/actions`. |
+| `actions-middleware` | function | `(actions-middleware &rest MIDDLEWARES)` returns a Lack middleware that mounts `*actions-app*` at `/actions`, wrapped in `MIDDLEWARES`. |
 | `*actions-app*` | variable | The single actions app that `defaction` registers into. |
 | `actions-app` | class | The class of `*actions-app*`, a subclass of `ningle:app`. |
 

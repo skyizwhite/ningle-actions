@@ -18,15 +18,11 @@
 (in-package #:ningle-actions-test/core)
 
 (defmacro with-stubbed-fn ((name fn) &body body)
-  "Temporarily replace the global function NAME with FN for the duration of BODY,
-restoring the original afterwards. Plain-CL test double (no mock dependency)."
   (let ((orig (gensym "ORIG")))
     `(let ((,orig (fdefinition ',name)))
        (setf (fdefinition ',name) ,fn)
        (unwind-protect (progn ,@body)
          (setf (fdefinition ',name) ,orig)))))
-
-;;; --- actions-app / registry / endpoint -------------------------------------
 
 (deftest make-actions-app
   (testing "returns a fresh actions-app"
@@ -61,8 +57,6 @@ restoring the original afterwards. Plain-CL test double (no mock dependency)."
   (testing "redefining the same name reuses its slug without allocating a new one"
     (let ((app (make-actions-app))
           (calls 0))
-      ;; Count how often a fresh slug is generated across two registrations of
-      ;; the same name; redefinition must NOT generate (it reuses the slug).
       (with-stubbed-fn (make-action-slug
                         (lambda (name &optional (attempt 0))
                           (declare (ignore attempt))
@@ -111,7 +105,6 @@ restoring the original afterwards. Plain-CL test double (no mock dependency)."
 (deftest allocate-action-slug-retries-on-collision
   (testing "a generated slug already taken in the registry is skipped"
     (let ((app (make-actions-app))
-          ;; First candidate collides with an occupied slug; the second is free.
           (candidates (list "foo-aaaaaa" "foo-bbbbbb")))
       (setf (gethash "foo-aaaaaa" (app-registry app)) :taken)
       (let ((slug (with-stubbed-fn (make-action-slug
@@ -126,7 +119,6 @@ restoring the original afterwards. Plain-CL test double (no mock dependency)."
 (deftest register-action-allocates-distinct-slug-on-collision
   (testing "a new name whose first random slug collides gets a distinct one"
     (let ((app (make-actions-app))
-          ;; 'a takes foo-aaaaaa; 'b's first try collides, retry yields foo-bbbbbb.
           (candidates (list "foo-aaaaaa" "foo-aaaaaa" "foo-bbbbbb")))
       (with-stubbed-fn (make-action-slug
                         (lambda (name &optional (attempt 0))
@@ -159,8 +151,6 @@ restoring the original afterwards. Plain-CL test double (no mock dependency)."
   (testing "keys and values are URL-encoded"
     (ok (string= "/actions/abc123?q=a%20b%26c"
                  (action-endpoint "abc123" '(:q "a b&c"))))))
-
-;;; --- defaction macro -------------------------------------------------------
 
 (deftest defaction-defines-endpoint-function
   (testing "a function named NAME returns /actions/<id>"
